@@ -1,3 +1,23 @@
 *.db
 claude_desktop_config.json
 whatsapp.log
+
+# Kids monitoring configuration (contains private group names/JIDs)
+kids_monitoring_config.json
+kids_monitoring.db
+
+# Environment files with API keys
+.env
+whatsapp-mcp-server/.env
+
+# Log files
+cron.log
+*.log
+logs/
+
+# System files
+.DS_Store
+*/.DS_Store
+
+# WhatsApp bridge storage (contains private messages/contacts)
+whatsapp-bridge/store/
