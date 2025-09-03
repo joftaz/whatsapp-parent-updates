@@ -8,3 +8,14 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Environment variables (contains API keys)
+.env
+
+# Kids monitoring configuration (contains private group JIDs and names)
+kids_monitoring_config.json
+kids_monitoring.db
+
+# Log files
+logs/
+*.log

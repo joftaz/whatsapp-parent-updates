@@ -222,6 +222,90 @@ def list_messages(
         if 'conn' in locals():
             conn.close()
 
+def list_messages_as_dicts(
+    after: Optional[str] = None,
+    before: Optional[str] = None,
+    sender_phone_number: Optional[str] = None,
+    chat_jid: Optional[str] = None,
+    query: Optional[str] = None,
+    limit: int = 20,
+    page: int = 0
+) -> List[dict]:
+    """Get messages as dictionaries instead of formatted strings."""
+    try:
+        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        cursor = conn.cursor()
+        
+        # Build base query
+        query_parts = ["SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type FROM messages"]
+        query_parts.append("JOIN chats ON messages.chat_jid = chats.jid")
+        where_clauses = []
+        params = []
+
+        if after:
+            try:
+                datetime.fromisoformat(after.replace('Z', '+00:00'))
+            except ValueError:
+                raise ValueError(f"Invalid date format for 'after': {after}. Please use ISO-8601 format.")
+            
+            where_clauses.append("messages.timestamp > ?")
+            params.append(after)
+
+        if before:
+            try:
+                datetime.fromisoformat(before.replace('Z', '+00:00'))
+            except ValueError:
+                raise ValueError(f"Invalid date format for 'before': {before}. Please use ISO-8601 format.")
+            
+            where_clauses.append("messages.timestamp < ?")
+            params.append(before)
+
+        if sender_phone_number:
+            where_clauses.append("messages.sender = ?")
+            params.append(sender_phone_number)
+            
+        if chat_jid:
+            where_clauses.append("messages.chat_jid = ?")
+            params.append(chat_jid)
+            
+        if query:
+            where_clauses.append("LOWER(messages.content) LIKE LOWER(?)")
+            params.append(f"%{query}%")
+            
+        if where_clauses:
+            query_parts.append("WHERE " + " AND ".join(where_clauses))
+            
+        # Add pagination
+        offset = page * limit
+        query_parts.append("ORDER BY messages.timestamp DESC")
+        query_parts.append("LIMIT ? OFFSET ?")
+        params.extend([limit, offset])
+        
+        cursor.execute(" ".join(query_parts), tuple(params))
+        messages = cursor.fetchall()
+        
+        result = []
+        for msg in messages:
+            message_dict = {
+                "timestamp": msg[0],
+                "sender": msg[1],
+                "chat_name": msg[2],
+                "content": msg[3],
+                "is_from_me": msg[4],
+                "chat_jid": msg[5],
+                "id": msg[6],
+                "media_type": msg[7]
+            }
+            result.append(message_dict)
+            
+        return result
+        
+    except sqlite3.Error as e:
+        print(f"Database error: {e}")
+        return []
+    finally:
+        if 'conn' in locals():
+            conn.close()
 
 def get_message_context(
     message_id: str,
