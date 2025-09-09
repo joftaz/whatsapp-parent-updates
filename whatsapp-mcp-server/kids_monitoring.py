@@ -497,7 +497,7 @@ class KidsMonitoringManager:
             "api_key_env_var": "ANTHROPIC_API_KEY",
             "model": "claude-3-5-haiku-20241022",
             "fallback_to_manual": True,
-            "max_chars": 40,
+            "max_chars": 2000,
             "cache_enabled": True,
             "usage_tracking": True
         })
@@ -533,7 +533,7 @@ class KidsMonitoringManager:
 
             message = client.messages.create(
                 model=model,
-                max_tokens=100,
+                max_tokens=500,  # Increased for comprehensive summaries
                 temperature=0.1,
                 messages=[
                     {"role": "user", "content": prompt}
@@ -542,8 +542,8 @@ class KidsMonitoringManager:
             
             summary = message.content[0].text.strip()
             
-            # Ensure it's not too long
-            max_chars = 60  # Increased for better context
+            # Ensure it's not too long (but allow much more for comprehensive summaries)
+            max_chars = 1500  # Increased significantly for comprehensive summaries
             if len(summary) > max_chars:
                 summary = summary[:max_chars-3] + "..."
             
@@ -712,7 +712,7 @@ class KidsMonitoringManager:
 
             message = client.messages.create(
                 model=model,
-                max_tokens=100,
+                max_tokens=500,  # Increased for comprehensive summaries
                 temperature=0.1,
                 messages=[
                     {"role": "user", "content": prompt}
@@ -953,7 +953,7 @@ SUMMARY: [סיכום קצר של המידע החשוב בלבד, או NONE אם 
             
             message = client.messages.create(
                 model=ai_config.get("model", "claude-3-5-haiku-20241022"),
-                max_tokens=300,  # Increased for comprehensive analysis
+                max_tokens=800,  # Increased significantly for comprehensive analysis
                 temperature=0.1,
                 messages=[
                     {"role": "user", "content": prompt}
@@ -975,6 +975,26 @@ SUMMARY: [סיכום קצר של המידע החשוב בלבד, או NONE אם 
                     summary_text = line.replace("SUMMARY:", "").strip()
                     if summary_text and summary_text != "NONE":
                         summary = summary_text  # No character limit - let AI decide proper length
+            
+            # If important updates found but no explicit summary, use the analysis section
+            if has_important and not summary:
+                # Extract the ANALYSIS section as summary
+                analysis_lines = []
+                in_analysis = False
+                for line in lines:
+                    if line.startswith("ANALYSIS:"):
+                        in_analysis = True
+                        continue
+                    elif in_analysis and line.startswith("SUMMARY:"):
+                        break
+                    elif in_analysis:
+                        analysis_lines.append(line)
+                
+                if analysis_lines:
+                    summary = "\n".join(analysis_lines).strip()
+                elif has_important:
+                    # Fallback: use entire response as summary if important
+                    summary = full_analysis
             
             return {
                 "has_important_updates": has_important,
@@ -1013,6 +1033,53 @@ SUMMARY: [סיכום קצר של המידע החשוב בלבד, או NONE אם 
         conn.close()
         return result is not None
     
+    def get_default_hours_back(self) -> int:
+        """Get default hours_back based on last run timestamp, or prompt user with timeout"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT run_timestamp 
+            FROM monitoring_runs 
+            ORDER BY run_timestamp DESC 
+            LIMIT 1
+        ''')
+        last_run = cursor.fetchone()
+        conn.close()
+        
+        if last_run:
+            # Calculate hours since last run
+            last_run_time = datetime.fromisoformat(last_run[0])
+            hours_since = (datetime.now() - last_run_time).total_seconds() / 3600
+            return max(1, int(hours_since) + 1)  # Add 1 hour buffer, minimum 1 hour
+        else:
+            # No previous run - prompt user with timeout
+            try:
+                import signal
+                import sys
+                
+                def timeout_handler(signum, frame):
+                    print("\nNo response received. Defaulting to 24 hours.")
+                    raise TimeoutError("User input timeout")
+                
+                # Set up 2-minute timeout
+                signal.signal(signal.SIGALRM, timeout_handler)
+                signal.alarm(120)  # 2 minutes
+                
+                try:
+                    hours = input("No previous monitoring run found. How many hours back to check? (default: 24): ").strip()
+                    signal.alarm(0)  # Cancel timeout
+                    
+                    if not hours:
+                        return 24
+                    return max(1, int(hours))
+                    
+                except (ValueError, TimeoutError):
+                    return 24
+                    
+            except ImportError:
+                # Fallback for systems without signal module
+                return 24
+
     def record_monitoring_run(self, kids_processed: int, messages_analyzed: int, 
                             notifications_sent: int):
         """Record monitoring run statistics"""
@@ -1027,18 +1094,22 @@ SUMMARY: [סיכום קצר של המידע החשוב בלבד, או NONE אם 
         conn.close()
     
     def monitor_groups(self, whatsapp_list_messages_func, whatsapp_send_message_func, 
-                      hours_back: int = 24) -> Dict[str, Any]:
+                      hours_back: Optional[int] = None) -> Dict[str, Any]:
         """
         NEW COMPREHENSIVE: Monitor all configured kids' groups with AI analysis and send summaries
         
         Args:
             whatsapp_list_messages_func: Function to call whatsapp.list_messages (not used in new system)
             whatsapp_send_message_func: Function to call whatsapp.send_message
-            hours_back: How many hours back to check for messages
+            hours_back: How many hours back to check for messages (None = auto-calculate from last run)
             
         Returns:
             Dictionary with monitoring results
         """
+        # Get default hours_back if not provided
+        if hours_back is None:
+            hours_back = self.get_default_hours_back()
+            
         config = self.load_config()
         
         if not config.get("kids"):
@@ -1105,6 +1176,18 @@ SUMMARY: [סיכום קצר של המידע החשוב בלבד, או NONE אם 
                     
                     if success_result.get("success", False):
                         results["notifications_sent"] += 1
+                        
+                        # Record notifications for each group in this summary
+                        import hashlib
+                        summary_hash = hashlib.md5(summary_text.encode()).hexdigest()
+                        for group_info in kid_group_summaries:
+                            self.record_notification_sent(
+                                message_id=f"summary_{summary_hash}",
+                                chat_jid=group_info["group_jid"],
+                                kid_name=kid_name,
+                                group_name=group_info["group_name"],
+                                summary_hash=summary_hash
+                            )
                         
                         results["summaries"].append({
                             "kid_name": kid_name,
