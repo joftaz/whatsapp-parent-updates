@@ -320,11 +320,11 @@ def set_parent_notification_group(group_jid: str) -> Dict[str, Any]:
         }
 
 @mcp.tool()
-def monitor_kids_groups(hours_back: int = 24) -> Dict[str, Any]:
+def monitor_kids_groups(hours_back: Optional[int] = None) -> Dict[str, Any]:
     """Monitor all configured kids' groups for important messages and send summaries.
     
     Args:
-        hours_back: How many hours back to check for new messages (default: 24)
+        hours_back: How many hours back to check for new messages (None = auto-calculate from last run, or prompt user if no previous runs)
     
     Returns:
         Monitoring results including summaries sent and statistics

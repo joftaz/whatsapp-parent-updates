@@ -20,7 +20,7 @@ def main():
 import sys
 sys.path.append("/Users/yoni.halperin/whatsapp-mcp/whatsapp-mcp-server")
 from main import monitor_kids_groups
-result = monitor_kids_groups(hours_back=24)
+result = monitor_kids_groups()  # No hours_back - will auto-calculate from last run
 kids_processed = result.get('kids_processed', 0)
 messages_analyzed = result.get('messages_analyzed', 0)
 notifications_sent = result.get('notifications_sent', 0)
